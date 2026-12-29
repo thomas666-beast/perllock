@@ -3,7 +3,10 @@ use strict;
 use warnings;
 use Digest::SHA ();
 use Fcntl qw(:flock);
+use File::Find ();
 use File::Path qw(make_path remove_tree);
+use File::Spec ();
+use IO::Compress::Gzip qw(gzip $GzipError);
 use PerlLock::Lock;
 use PerlLock::CPANfile;
 use PerlLock::Check;
@@ -26,6 +29,7 @@ sub new {
 sub root       { $_[0]{root} }
 sub local_dir  { "$_[0]{root}/local" }
 sub lock_path  { "$_[0]{root}/perl.lock" }
+sub cache_dir  { "$_[0]{root}/vendor/cache" }
 
 sub _target {
     my ($mod, $spec) = @_;
@@ -50,6 +54,25 @@ sub _tarball_hashes {
         $h{$name} = _sha256_file($file) if -f $file;
     }
     return \%h;
+}
+
+sub _cache_problems {
+    my ($dir, $lock) = @_;
+    my (@msgs, @bad);
+    for my $name (sort keys %$lock) {
+        my $d = $lock->{$name};
+        unless (defined $d->{sha256}) {
+            push @msgs, "perl.lock has no sha256 for $name; run 'perllock install --update' first";
+            next;
+        }
+        my $f = "$dir/authors/id/$d->{pathname}";
+        unless (-f $f) { push @msgs, "$name is missing from vendor/cache"; next }
+        if (_sha256_file($f) ne $d->{sha256}) {
+            push @msgs, "sha256 mismatch for $name in vendor/cache";
+            push @bad, $f;
+        }
+    }
+    return (\@msgs, \@bad);
 }
 
 sub _verify {
@@ -86,6 +109,7 @@ sub install {
     my $tmp   = "$root/local.tmp";
     my $old   = "$root/local.old";
     my $saved = "$root/local.dists";
+    my $cache = $self->cache_dir;
 
     my @without = @{ $o{without} || [] };
     for my $p (@without) { die "unknown phase '$p'\n" unless $VALID_PHASE{$p} }
@@ -101,6 +125,13 @@ sub install {
         unless $use_lock || -f "$root/cpanfile";
     die "--without only applies to a fresh resolve; use --update or remove perl.lock\n"
         if $use_lock && @without;
+    die "--cached requires perl.lock and cannot be combined with --update\n"
+        if $o{cached} && !$use_lock;
+
+    if ($o{cached}) {
+        my ($msgs) = _cache_problems($cache, PerlLock::Lock->read_lock($self->lock_path));
+        die "vendor/cache cannot be used:\n  " . join("\n  ", @$msgs) . "\n" if @$msgs;
+    }
 
     remove_tree($tmp, $old, $saved);
     make_path($tmp);
@@ -112,21 +143,21 @@ sub install {
             PerlLock::Install->install_locked(
                 local      => $tmp,
                 dists      => $locked,
-                save_dists => $saved,
+                save_dists => ($o{cached} ? undef : $saved),
                 runner     => $self->{runner},
                 cpanm      => $self->{cpanm},
-                mirror     => $self->{mirror},
+                mirror     => ($o{cached} ? $cache : $self->{mirror}),
             );
             $installed = PerlLock::Lock->read_installs($tmp);
 
-            my $hashes = _tarball_hashes($saved, $installed);
+            my $hashes = $o{cached} ? {} : _tarball_hashes($saved, $installed);
             for my $name (sort keys %$installed) {
                 my $want = $locked->{$name}
                     or die "installed $name is not in perl.lock\n";
                 die "pathname mismatch for $name: got $installed->{$name}{pathname}, "
                   . "locked $want->{pathname}\n"
                     if $installed->{$name}{pathname} ne $want->{pathname};
-                next unless defined $want->{sha256};
+                next if $o{cached} || !defined $want->{sha256};
                 my $got = $hashes->{$name}
                     or die "no tarball saved for $name; cannot verify sha256\n";
                 die "sha256 mismatch for $name\n  expected $want->{sha256}\n  got      $got\n"
@@ -177,6 +208,62 @@ sub install {
     PerlLock::Lock->write_lock($self->lock_path, $installed, phases => \@phases)
         unless $use_lock;
     return $installed;
+}
+
+sub bundle {
+    my ($self, %o) = @_;
+    my $root  = $self->{root};
+    my $cache = $self->cache_dir;
+    my $tmp   = "$root/local.bundle";
+
+    open my $lfh, '>>', "$root/.perllock.lock" or die "Cannot open lock file: $!\n";
+    flock($lfh, LOCK_EX | LOCK_NB)
+        or die "another perllock process is running in $root\n";
+
+    die "perl.lock not found; run 'perllock install' first\n" unless -f $self->lock_path;
+    my $locked = PerlLock::Lock->read_lock($self->lock_path);
+    my @nosha  = grep { !defined $locked->{$_}{sha256} } sort keys %$locked;
+    die "perl.lock has no sha256 for @nosha; run 'perllock install --update' first\n" if @nosha;
+
+    remove_tree($tmp);
+    make_path($tmp, $cache);
+
+    my $ok = eval {
+        PerlLock::Install->install_locked(
+            local      => $tmp,
+            dists      => $locked,
+            save_dists => $cache,
+            runner     => $self->{runner},
+            cpanm      => $self->{cpanm},
+            mirror     => $self->{mirror},
+        );
+        my ($msgs, $bad) = _cache_problems($cache, $locked);
+        if (@$msgs) {
+            unlink @$bad;
+            die "bundle failed:\n  " . join("\n  ", @$msgs) . "\n";
+        }
+
+        my %keep = map { $locked->{$_}{pathname} => 1 } keys %$locked;
+        my $base = "$cache/authors/id";
+        my @stale;
+        File::Find::find({ no_chdir => 1, wanted => sub {
+            my $f = $File::Find::name;
+            return unless -f $f && $f =~ /\.(?:tar\.gz|tgz|tar\.bz2|zip)\z/;
+            (my $rel = File::Spec->abs2rel($f, $base)) =~ s{\\}{/}g;
+            push @stale, $f unless $keep{$rel};
+        } }, $base) if -d $base;
+        unlink @stale;
+
+        make_path("$cache/modules");
+        my $text = PerlLock::Install->build_index($locked);
+        gzip(\$text => "$cache/modules/02packages.details.txt.gz")
+            or die "gzip failed: $GzipError\n";
+        1;
+    };
+    my $err = $@;
+    remove_tree($tmp);
+    die $err || "bundle failed\n" unless $ok;
+    return scalar keys %$locked;
 }
 
 1;

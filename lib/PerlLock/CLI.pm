@@ -38,7 +38,7 @@ sub run {
     return $rc;
 }
 
-sub _usage { "usage: perllock <install|check|exec|pack|version|help>\n" }
+sub _usage { "usage: perllock <install|bundle|check|exec|pack|version|help>\n" }
 
 sub _root {
     my ($self) = @_;
@@ -65,14 +65,15 @@ sub cmd_exec {
 sub cmd_install {
     my ($self, @args) = @_;
     require Getopt::Long;
-    my ($update, @without);
-    Getopt::Long::GetOptionsFromArray(\@args, 'update' => \$update, 'without=s@' => \@without)
-        or die "usage: perllock install [--update] [--without PHASE[,PHASE]]\n";
+    my ($update, $cached, @without);
+    Getopt::Long::GetOptionsFromArray(\@args,
+        'update' => \$update, 'cached' => \$cached, 'without=s@' => \@without)
+        or die "usage: perllock install [--update] [--cached] [--without PHASE[,PHASE]]\n";
     die "unexpected arguments: @args\n" if @args;
     @without = map { split /,/ } @without;
     my $root = $self->_root;
     PerlLock->new(root => $root, runner => $self->{runner})
-            ->install(update => ($update ? 1 : 0), without => \@without);
+            ->install(update => ($update ? 1 : 0), cached => ($cached ? 1 : 0), without => \@without);
     print { $self->{out} } "perllock: installed into $root/local\n";
     return 0;
 }
@@ -114,6 +115,15 @@ sub cmd_check {
         return 1;
     }
     print { $self->{out} } "perllock: ok\n";
+    return 0;
+}
+
+
+sub cmd_bundle {
+    my ($self) = @_;
+    my $root = $self->_root;
+    my $n = PerlLock->new(root => $root, runner => $self->{runner})->bundle;
+    print { $self->{out} } "perllock: bundled $n distributions into $root/vendor/cache\n";
     return 0;
 }
 
