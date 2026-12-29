@@ -11,6 +11,7 @@ sub new {
         out    => ($o{out} || \*STDOUT),
         err    => ($o{err} || \*STDERR),
         runner => $o{runner},
+        capture => $o{capture},
         exec   => ($o{exec} || sub {
             my ($env, @cmd) = @_;
             %ENV = %$env;
@@ -38,7 +39,7 @@ sub run {
     return $rc;
 }
 
-sub _usage { "usage: perllock <install|bundle|check|exec|pack|version|help>\n" }
+sub _usage { "usage: perllock <install|bundle|check|exec|outdated|pack|version|help>\n" }
 
 sub _root {
     my ($self) = @_;
@@ -124,6 +125,30 @@ sub cmd_bundle {
     my $root = $self->_root;
     my $n = PerlLock->new(root => $root, runner => $self->{runner})->bundle;
     print { $self->{out} } "perllock: bundled $n distributions into $root/vendor/cache\n";
+    return 0;
+}
+
+
+sub cmd_outdated {
+    my ($self, @args) = @_;
+    require Getopt::Long;
+    require PerlLock::Outdated;
+    my $fail;
+    Getopt::Long::GetOptionsFromArray(\@args, 'fail' => \$fail)
+        or die "usage: perllock outdated [--fail]\n";
+    my $root = $self->_root;
+    my $r = PerlLock::Outdated->run(root => $root, capture => $self->{capture});
+
+    print { $self->{out} } "note: could not look up $_\n" for @{ $r->{unknown} };
+    if (@{ $r->{outdated} }) {
+        for my $d (@{ $r->{outdated} }) {
+            my $l = defined $d->{locked} ? $d->{locked} : '?';
+            my $n = defined $d->{latest} ? $d->{latest} : '?';
+            print { $self->{out} } sprintf("%-30s %s -> %s\n", $d->{dist}, $l, $n);
+        }
+        return $fail ? 1 : 0;
+    }
+    print { $self->{out} } "perllock: all dependencies are up to date\n";
     return 0;
 }
 
