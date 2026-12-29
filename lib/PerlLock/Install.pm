@@ -1,0 +1,78 @@
+package PerlLock::Install;
+use strict;
+use warnings;
+use File::Temp ();
+
+our $DEFAULT_MIRROR = 'https://cpan.metacpan.org';
+
+sub build_index {
+    my ($class, $dists) = @_;
+    my (%seen, @rows);
+    for my $name (sort keys %$dists) {
+        my $d = $dists->{$name};
+        for my $mod (sort keys %{ $d->{provides} || {} }) {
+            next if $seen{$mod}++;
+            my $v = defined $d->{provides}{$mod} ? $d->{provides}{$mod} : 'undef';
+            push @rows, [ $mod, $v, $d->{pathname} ];
+        }
+    }
+    @rows = sort { $a->[0] cmp $b->[0] } @rows;
+
+    my $out = "File: 02packages.details.txt\n"
+            . "Description: PerlLock generated index\n"
+            . "Columns: package name, version, path\n"
+            . "Intended-For: Automated fetch routines, namespace documentation.\n\n";
+    $out .= sprintf("%s %s  %s\n", @$_) for @rows;
+    return $out;
+}
+
+sub write_index {
+    my ($class, $path, $dists) = @_;
+    open my $fh, '>', $path or die "Cannot write $path: $!\n";
+    print {$fh} $class->build_index($dists);
+    close $fh or die "Cannot close $path: $!\n";
+    return $path;
+}
+
+sub main_module {
+    my ($class, $name, $info) = @_;
+    (my $guess = $name) =~ s/-v?\d[\d._]*(?:-TRIAL)?\z//;
+    $guess =~ s/-/::/g;
+    my $provides = $info->{provides} || {};
+    return $guess if exists $provides->{$guess};
+    my ($first) = sort keys %$provides;
+    return $first;
+}
+
+sub cpanm_command {
+    my ($class, %o) = @_;
+    die "local is required\n"   unless defined $o{local};
+    die "index is required\n"   unless defined $o{index};
+    die "targets are required\n" unless $o{targets} && @{ $o{targets} };
+    return (
+        ($o{cpanm} || 'cpanm'),
+        '--notest',
+        '--reinstall',
+        '-L', $o{local},
+        '--mirror', ($o{mirror} || $DEFAULT_MIRROR),
+        '--mirror-only',
+        '--mirror-index', $o{index},
+        @{ $o{targets} },
+    );
+}
+
+sub install_locked {
+    my ($class, %o) = @_;
+    my $dists = $o{dists} or die "dists are required\n";
+    my $dir   = File::Temp::tempdir(CLEANUP => 1);
+    my $index = $class->write_index("$dir/02packages.details.txt", $dists);
+
+    my @targets = grep { defined }
+                  map  { $class->main_module($_, $dists->{$_}) } sort keys %$dists;
+    my @cmd = $class->cpanm_command(%o, index => $index, targets => \@targets);
+
+    system(@cmd) == 0 or die "cpanm failed (exit " . ($? >> 8) . ")\n";
+    return 1;
+}
+
+1;
