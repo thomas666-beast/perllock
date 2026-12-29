@@ -2,8 +2,8 @@ package PerlLock::XS;
 use strict;
 use warnings;
 use Config;
-use File::Basename ();
 use Cwd ();
+use File::Basename ();
 use File::Spec ();
 
 my @EXT = do {
@@ -31,12 +31,6 @@ sub find_library {
         }
     }
     return;
-}
-
-sub _real {
-    my ($p) = @_;
-    my $r = Cwd::realpath($p);
-    return defined $r ? $r : $p;
 }
 
 sub _is_core_path {
@@ -68,7 +62,7 @@ sub _has_marker {
     $src =~ s/^__(?:END|DATA)__\b.*\z//ms;
     $src =~ s/^=[a-zA-Z]\w*.*?^=cut\s*$//msg;
     $src =~ s/^\s*#.*$//mg;
-    return $src =~ /\b(?:XSLoader\s*::\s*load|DynaLoader|bootstrap\s+[\w:]+)/ ? 1 : 0;
+    return $src =~ /\b(?:XSLoader\s*::\s*load|Dyna(?:)Loader|bootstrap\s+[\w:]+)/ ? 1 : 0;
 }
 
 sub classify {
@@ -92,22 +86,23 @@ sub classify {
 }
 
 sub explain {
-    my ($class, $res) = @_;
+    my ($class, $res, %o) = @_;
     my (@warn, $error);
 
     if (@{ $res->{xs} }) {
-        $error = "This program depends on compiled (XS) modules, which cannot be packed\n"
-               . "into a single Perl file:\n"
-               . join('', map { "  - $_->{module} ($_->{library})\n" } @{ $res->{xs} })
-               . "\nA single-file pack can only carry Perl source. XS modules are shared\n"
-               . "libraries tied to the operating system, CPU architecture and perl version,\n"
-               . "so they have to be installed on the machine that runs the file.\n"
-               . "Options:\n"
-               . "  1. Install these modules on the target machine (for example with perllock).\n"
-               . "  2. Use a pure-Perl alternative (for example JSON::PP instead of JSON::XS).\n"
-               . "  3. Use PAR::Packer, which extracts shared libraries at run time.\n"
-               . "  4. Re-run with --allow-xs to build the file without them; you must then\n"
-               . "     make sure they are installed on the target.\n";
+        my $list = join '', map { "  - $_->{module}\n" } @{ $res->{xs} };
+        if ($o{strict}) {
+            $error = "This program depends on compiled (XS) modules, which cannot be packed\n"
+                   . "into a single Perl file:\n$list"
+                   . "\nA single-file pack can only carry Perl source. XS modules are shared\n"
+                   . "libraries tied to the operating system, CPU architecture and perl version,\n"
+                   . "so they have to be installed on the machine that runs the file.\n"
+                   . "Remove --strict-xs to build the file without them.\n";
+        }
+        else {
+            push @warn, "Not packed (compiled XS modules cannot be embedded; install them "
+                      . "where the file runs):\n$list";
+        }
     }
     if (@{ $res->{core_xs} }) {
         push @warn, "Not packed (provided by perl itself, target needs the same perl series): "
@@ -117,7 +112,18 @@ sub explain {
         push @warn, "May load compiled code or fall back to pure Perl at run time: "
                   . join(', ', map { $_->{module} } @{ $res->{maybe} });
     }
-    return { error => $error, warnings => \@warn };
+    return {
+        error    => $error,
+        warnings => \@warn,
+        external => [ map { $_->{module} } @{ $res->{xs} }, @{ $res->{core_xs} } ],
+    };
+}
+
+sub header_comment {
+    my ($class, $res) = @_;
+    my @m = map { $_->{module} } @{ $res->{xs} }, @{ $res->{core_xs} };
+    return '' unless @m;
+    return "# Not packed (must be installed where this file runs): " . join(', ', @m) . "\n";
 }
 
 1;

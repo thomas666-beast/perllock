@@ -6,10 +6,16 @@ use File::Path qw(make_path);
 use File::Temp qw(tempdir);
 use PerlLock::XS;
 
-sub spew { my ($p, $t) = @_; open my $f, '>', $p or die "$p: $!"; print {$f} $t; close $f }
+sub spew {
+    my ($path, $text) = @_;
+    my ($dir) = $path =~ m{\A(.*)/[^/]+\z};
+    make_path($dir) if defined $dir && !-d $dir;
+    open my $f, '>', $path or die "$path: $!";
+    print {$f} $text;
+    close $f;
+}
 
 my $d = tempdir(CLEANUP => 1);
-make_path("$d/lib/Foo", "$d/lib/auto/Foo/Bar");
 spew("$d/lib/auto/Foo/Bar/Bar.so", "binary");
 spew("$d/lib/Foo/Bar.pm", "package Foo::Bar;\nrequire XSLoader;\nXSLoader::load('Foo::Bar');\n1;\n");
 spew("$d/lib/Pure.pm", "package Pure;\n1;\n\n=head1 NOTES\n\nUnlike XSLoader::load users this is pure Perl.\n\n=cut\n");
@@ -25,15 +31,22 @@ is_deeply([ sort @{ $r->{pure} } ], ['Comment.pm', 'Pure.pm'], 'POD and comments
 is_deeply([ map { $_->{module} } @{ $r->{maybe} } ], ['Maybe'], 'marker without library is a maybe');
 is_deeply($r->{exclude}, ['Foo/Bar.pm'], 'XS modules are excluded from embedding');
 
-my $e = PerlLock::XS->explain($r);
-like($e->{error}, qr/Foo::Bar/, 'error names the module');
-like($e->{error}, qr/cannot be packed/, 'error explains the problem');
-like($e->{error}, qr/PAR::Packer/, 'error lists PAR as an option');
-like($e->{error}, qr/--allow-xs/, 'error mentions --allow-xs');
+my $e = PerlLock::XS->explain($r, strict => 1);
+like($e->{error}, qr/Foo::Bar/, 'strict error names the module');
+like($e->{error}, qr/cannot be packed/, 'strict error explains the problem');
+like($e->{error}, qr/--strict-xs/, 'strict error mentions the option');
 like($e->{warnings}[0], qr/Maybe/, 'maybe module produces a warning');
 
 my $ok = PerlLock::XS->classify({ 'Pure.pm' => "$d/lib/Pure.pm" }, inc => ["$d/lib"]);
-ok(!defined PerlLock::XS->explain($ok)->{error}, 'pure-Perl set has no error');
+ok(!defined PerlLock::XS->explain($ok, strict => 1)->{error}, 'pure-Perl set has no error');
+
+my $dflt = PerlLock::XS->explain($r);
+ok(!defined $dflt->{error}, 'default mode never refuses');
+like($dflt->{warnings}[0], qr/Not packed.*Foo::Bar/s, 'default mode warns about the XS module');
+is_deeply($dflt->{external}, ['Foo::Bar'], 'external list names the XS module');
+is(PerlLock::XS->header_comment($r),
+   "# Not packed (must be installed where this file runs): Foo::Bar\n", 'header comment');
+is(PerlLock::XS->header_comment($ok), '', 'no header comment for pure Perl');
 
 SKIP: {
     require POSIX;

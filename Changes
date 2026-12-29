@@ -1,0 +1,15 @@
+Revision history for PerlLock
+
+0.004  2026-12-29
+    - perllock dist builds CPAN tarballs from cpanfile and dist.json.
+    - Full POD, README and the Perl 5 license.
+    - Pinned and cached installs use absolute mirror paths and report real
+      exit codes.
+    - The packer never embeds XS modules; it warns and lists them in the
+      packed file. --strict-xs refuses instead.
+
+0.003  2026-12-29
+    - Full POD documentation.
+
+0.001
+    - Initial release.

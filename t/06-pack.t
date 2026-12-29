@@ -62,8 +62,14 @@ like(run_perl($t, "$t/out/boom"), qr/boom at boom\.pl line 3/, 'line numbers pre
 
 spew("$t/xs/auto/X/X.so", "binary");
 spew("$t/xs/X.pm", "package X; 1;\n");
-ok(!eval { PerlLock::Pack->pack_script(script => "$t/proj/boom.pl", libs => ["$t/xs"], output => "$t/out/xs"); 1 }, 'XS refused');
-like($@, qr/XS or compiled/, 'XS message');
+ok(!eval { PerlLock::Pack->pack_script(script => "$t/proj/boom.pl", libs => ["$t/xs"], output => "$t/out/xs", strict_xs => 1); 1 }, 'XS refused in strict mode');
+like($@, qr/cannot be packed/, 'XS message');
+
+my ($nx, $stx) = PerlLock::Pack->pack_script(script => "$t/proj/boom.pl", libs => ["$t/xs"], output => "$t/out/xs2");
+is($nx, 0, 'XS module is left out by default');
+is_deeply($stx->{xs_modules}, ['X'], 'left-out XS module is reported');
+ok(scalar @{ $stx->{warnings} }, 'default mode warns about XS');
+
 ok(!eval { PerlLock::Pack->collect_modules(["$t/missing"]); 1 }, 'missing dir dies');
 
 my $real = abs_path('.');
@@ -85,6 +91,17 @@ like(run_perl($t, "$t/out/perllock", 'help'), qr/usage: perllock/, 'packed help 
     like($out, qr/packed 2 modules/, 'CLI reports count');
     is($cli->run('pack', 'script.pl'), 1, 'CLI pack needs -o');
     like($err, qr/usage: perllock pack/, 'CLI usage shown');
+}
+
+{
+    my ($out, $err) = ('', '');
+    open my $o, '>', \$out; open my $e, '>', \$err;
+    my $cli = PerlLock::CLI->new(cwd => $t, out => $o, err => $e);
+    is($cli->run('pack', 'proj/boom.pl', '-I', 'xs', '-o', 'out/xs3'), 0, 'CLI pack leaves XS out by default');
+    like($err, qr/warning: Not packed/, 'CLI prints the XS warning');
+    $err = '';
+    is($cli->run('pack', 'proj/boom.pl', '-I', 'xs', '-o', 'out/xs4', '--strict-xs'), 1, 'CLI --strict-xs refuses');
+    like($err, qr/cannot be packed/, 'CLI --strict-xs explains');
 }
 
 done_testing;

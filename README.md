@@ -35,7 +35,7 @@ against it. It is written in core Perl and uses `cpanm` only to build modules.
 Copy the packed single file onto your `PATH`:
 
 ~~~
-curl -L -o perllock https://example.com/you/perllock/releases/download/v0.003/perllock-0.003
+curl -L -o perllock https://example.com/you/perllock/releases/download/v0.004/perllock-0.004
 chmod +x perllock
 ~~~
 
@@ -120,14 +120,27 @@ Install later with no network:
 perllock install --cached
 ~~~
 
-Example Dockerfile:
+Example Dockerfile (build the dependencies once, ship the finished `local/`):
 
 ~~~dockerfile
-COPY perllock cpanfile perl.lock /app/
-COPY vendor/cache /app/vendor/cache
+FROM perl:5.40 AS build
 WORKDIR /app
+COPY perllock cpanfile perl.lock ./
+COPY vendor/cache vendor/cache
 RUN ./perllock install --cached
+
+FROM perl:5.40-slim
+WORKDIR /app
+COPY --from=build /app/local /app/local
+COPY bin ./bin
+COPY lib ./lib
+ENV PERL5LIB=/app/local/lib/perl5:/app/lib
+ENV PATH=/app/local/bin:$PATH
+CMD ["perl", "bin/app"]
 ~~~
+
+Use the same Perl version and OS family in both stages. Compiled modules are
+tied to the operating system, CPU architecture and Perl version.
 
 ## Packing a script into one file
 
@@ -135,9 +148,17 @@ RUN ./perllock install --cached
 perllock pack bin/app -I lib -o dist/app --strip-pod --shake
 ~~~
 
-The packer follows `use` and `require` statements, embeds the modules it finds,
-and writes one executable file. Scanning is heuristic, so a `require` whose
-module name is computed at run time cannot be detected.
+The packer follows `use` and `require` statements, embeds the pure-Perl
+modules it finds, and writes one executable file. Scanning is heuristic, so a
+`require` whose module name is computed at run time cannot be detected.
+
+Compiled (XS) modules are never packed, because a text file cannot carry a
+shared library. The packer leaves them out, together with the pure-Perl parts
+of the same distribution, prints a warning, and writes a
+`# Not packed (must be installed where this file runs): ...` line at the top
+of the output. Install those modules on the machine that runs the file, for
+example with `perllock install`. Pass `--strict-xs` to make the packer refuse
+instead.
 
 ## Building a CPAN distribution
 
@@ -168,20 +189,22 @@ POD `NAME` line. Prerequisites come from the `cpanfile` and `dist.json`;
   tarball did not change afterwards, not who published it.
 - Only the `configure`, `build`, `runtime` and `test` phases are installed.
 - The packer cannot see computed `require` statements.
+- Compiled (XS) modules are never packed; they must be installed where the
+  packed file runs.
 - Windows is untested.
 
 ## Development
 
 ~~~
 prove -l t
-perl tools/release --bump 0.004 --tag
+perl tools/release --bump 0.005 --tag
 ~~~
 
 ## License
 
-Copyleft (c) 2026 Thomas.
+Copyright (c) 2026 Your Real Name.
 
 This is free software; you can redistribute it and/or modify it under the
 same terms as the Perl 5 programming language system itself: either the GNU
 General Public License, version 1 or (at your option) any later version, or
-the Artistic License.
+the Artistic License. See the [LICENSE](LICENSE) file.

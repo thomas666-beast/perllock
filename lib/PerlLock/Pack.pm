@@ -1,10 +1,12 @@
 package PerlLock::Pack;
 use strict;
 use warnings;
+use Config;
 use File::Find ();
 use File::Spec ();
 use File::Path ();
 use File::Basename ();
+use PerlLock::XS;
 
 sub _slurp {
     my ($p) = @_;
@@ -16,9 +18,14 @@ sub _slurp {
     return defined $s ? $s : '';
 }
 
+# In list context returns (\%modules, \%xs_info); in scalar context \%modules.
+# Compiled (XS) modules, and the pure-Perl parts of their distributions, are
+# never included in the modules.
 sub collect_modules {
     my ($class, $dirs, %o) = @_;
-    my (%mods, @xs);
+    my (%mods, %paths, %xs, @unmatched);
+    my $arch = $Config{archname};
+
     for my $dir (@$dirs) {
         die "not a directory: $dir\n" unless -d $dir;
         my @found;
@@ -27,20 +34,53 @@ sub collect_modules {
             wanted   => sub {
                 my $f = $File::Find::name;
                 return unless -f $f;
-                if ($f =~ /\.(?:so|bundle|dll|dylib|xs)\z/) { push @xs, $f; return }
-                return unless $f =~ /\.pm\z/;
                 (my $rel = File::Spec->abs2rel($f, $dir)) =~ s{\\}{/}g;
+                if ($f =~ /\.(?:so|bundle|dll|dylib|sl)\z/) {
+                    if ($rel =~ m{(?:^|/)auto/(.+)/[^/]+\z}) { $xs{"$1.pm"} ||= $f }
+                    else                                     { push @unmatched, $f }
+                    return;
+                }
+                return unless $f =~ /\.pm\z/;
+                return if $rel =~ m{\Aauto/} || index($rel, "$arch/") == 0;
                 push @found, [ $rel, $f ];
             },
         }, $dir);
         for my $pair (sort { $a->[0] cmp $b->[0] } @found) {
             my ($rel, $file) = @$pair;
-            $mods{$rel} = _slurp($file) unless exists $mods{$rel};
+            next if exists $mods{$rel};
+            $mods{$rel}  = _slurp($file);
+            $paths{$rel} = $file;
         }
     }
-    die "XS or compiled files cannot be packed:\n  " . join("\n  ", sort @xs) . "\n"
-        if @xs && !$o{allow_xs};
-    return \%mods;
+
+    my (%children, @xs_rels);
+    @xs_rels = sort keys %xs;
+    for my $xrel (@xs_rels) {
+        delete $mods{$xrel};
+        delete $paths{$xrel};
+        (my $pre = $xrel) =~ s/\.pm\z//;
+        for my $rel (sort keys %mods) {
+            next unless index($rel, "$pre/") == 0;
+            $children{$rel} = 1;
+            delete $mods{$rel};
+            delete $paths{$rel};
+        }
+    }
+
+    my $res = PerlLock::XS->classify(\%paths, inc => []);
+    $res->{xs} = [ map { +{ file => $_, module => PerlLock::XS->module_name($_), library => $xs{$_} } } @xs_rels ];
+    $res->{exclude}   = [ @xs_rels, sort keys %children ];
+    $res->{children}  = [ sort keys %children ];
+    $res->{unmatched} = [ sort @unmatched ];
+
+    if ($o{strict_xs} && (@xs_rels || @unmatched)) {
+        my $e = PerlLock::XS->explain($res, strict => 1)->{error};
+        $e = '' unless defined $e;
+        $e .= "Compiled files that are not tied to a module:\n"
+            . join('', map { "  - $_\n" } @{ $res->{unmatched} }) if @unmatched;
+        die $e;
+    }
+    return wantarray ? (\%mods, $res) : \%mods;
 }
 
 sub _only_pod {
@@ -150,8 +190,17 @@ sub pack_script {
     }
     for (@lines) { $_ = "\n" if /^\s*use\s+(?:FindBin|lib)\b[^;\n]*;\s*$/ }
 
-    my $mods = $class->collect_modules($o{libs} || [], allow_xs => $o{allow_xs});
+    my ($mods, $xs) = $class->collect_modules($o{libs} || [], strict_xs => $o{strict_xs});
     my %stats = (modules_total => scalar keys %$mods, bytes_in => _bytes(values %$mods));
+
+    my $notice   = PerlLock::XS->explain($xs);
+    my @warnings = @{ $notice->{warnings} };
+    push @warnings, "Compiled file ignored (not tied to a module): $_" for @{ $xs->{unmatched} };
+    push @warnings, "Also left out (pure-Perl parts of XS modules, to avoid version mismatches): "
+                  . join(', ', map { PerlLock::XS->module_name($_) } @{ $xs->{children} })
+        if @{ $xs->{children} };
+    $stats{warnings}   = \@warnings;
+    $stats{xs_modules} = $notice->{external};
 
     if ($o{strip_pod}) {
         $mods->{$_} = $class->strip_pod($mods->{$_}) for keys %$mods;
@@ -169,7 +218,9 @@ sub pack_script {
     my $name = File::Basename::basename($o{script});
 
     my $out = $shebang ne '' ? $shebang : "#!/usr/bin/env perl\n";
-    $out .= sprintf("# Packed by PerlLock::Pack: %d modules\nBEGIN {\n    my %%F;\n", scalar @keys);
+    $out .= sprintf("# Packed by PerlLock::Pack: %d modules\n", scalar @keys);
+    $out .= PerlLock::XS->header_comment($xs);
+    $out .= "BEGIN {\n    my %F;\n";
     for my $k (@keys) {
         $out .= "    \$F{'$k'} = <<'$d';\n#line 1 \"$k\"\n$mods->{$k}$d\n";
     }
