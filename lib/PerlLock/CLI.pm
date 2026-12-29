@@ -38,7 +38,7 @@ sub run {
     return $rc;
 }
 
-sub _usage { "usage: perllock <install|exec|pack|version|help>\n" }
+sub _usage { "usage: perllock <install|check|exec|pack|version|help>\n" }
 
 sub _root {
     my ($self) = @_;
@@ -95,6 +95,20 @@ sub cmd_pack {
         output => $abs->($out),
     );
     print { $self->{out} } "perllock: packed $n modules into $out\n";
+    return 0;
+}
+
+sub cmd_check {
+    my ($self) = @_;
+    require PerlLock::Check;
+    my $root = $self->_root;
+    my $r = PerlLock::Check->run(root => $root);
+    print { $self->{out} } "note: $_\n" for @{ $r->{notes} };
+    if (@{ $r->{problems} }) {
+        print { $self->{out} } "problem: $_\n" for @{ $r->{problems} };
+        return 1;
+    }
+    print { $self->{out} } "perllock: ok\n";
     return 0;
 }
 
