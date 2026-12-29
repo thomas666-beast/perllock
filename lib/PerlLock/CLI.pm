@@ -39,7 +39,7 @@ sub run {
     return $rc;
 }
 
-sub _usage { "usage: perllock <install|bundle|check|exec|outdated|pack|version|help>\n" }
+sub _usage { "usage: perllock <install|bundle|check|dist|exec|outdated|pack|version|help>\n" }
 
 sub _root {
     my ($self) = @_;
@@ -159,6 +159,39 @@ sub cmd_outdated {
         return $fail ? 1 : 0;
     }
     print { $self->{out} } "perllock: all dependencies are up to date\n";
+    return 0;
+}
+
+
+sub cmd_dist {
+    my ($self, @args) = @_;
+    require Getopt::Long;
+    require File::Spec;
+    require Cwd;
+    require PerlLock::Dist;
+    my ($init, $name, $output, $test);
+    Getopt::Long::GetOptionsFromArray(\@args,
+        'init' => \$init, 'name=s' => \$name, 'output=s' => \$output, 'test' => \$test,
+    ) or die "usage: perllock dist [--init [--name Module::Name]] [--output DIR] [--test]\n";
+
+    if ($init) {
+        my $dir = Cwd::abs_path($self->{cwd});
+        PerlLock::Dist->init($dir, name => $name);
+        print { $self->{out} } "perllock: wrote $dir/dist.json; edit author, license and repository before building\n";
+        return 0;
+    }
+
+    my $root = PerlLock::Env->find_up($self->{cwd}, 'dist.json')
+        or die "dist.json not found; run 'perllock dist --init'\n";
+    my $out = defined $output
+        ? (File::Spec->file_name_is_absolute($output) ? $output : File::Spec->catfile($self->{cwd}, $output))
+        : undef;
+    my $r = PerlLock::Dist->build($root, output => $out);
+    print { $self->{out} } "perllock: built $r->{file}\n";
+    if ($test) {
+        PerlLock::Dist->run_make_test($r->{file});
+        print { $self->{out} } "perllock: make test passed\n";
+    }
     return 0;
 }
 

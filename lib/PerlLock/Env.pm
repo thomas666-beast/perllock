@@ -37,4 +37,17 @@ sub env_for {
     return \%env;
 }
 
+
+sub find_up {
+    my ($class, $start, $file) = @_;
+    my $dir = Cwd::abs_path(defined $start ? $start : '.');
+    return undef unless defined $dir;
+    while (1) {
+        return $dir if -f File::Spec->catfile($dir, $file);
+        my $parent = File::Basename::dirname($dir);
+        return undef if $parent eq $dir;
+        $dir = $parent;
+    }
+}
+
 1;
