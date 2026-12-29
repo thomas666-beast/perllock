@@ -1,0 +1,72 @@
+package PerlLock::CLI;
+use strict;
+use warnings;
+use PerlLock;
+use PerlLock::Env;
+
+sub new {
+    my ($class, %o) = @_;
+    return bless {
+        cwd  => (defined $o{cwd} ? $o{cwd} : '.'),
+        out  => ($o{out} || \*STDOUT),
+        err  => ($o{err} || \*STDERR),
+        exec => ($o{exec} || sub {
+            my ($env, @cmd) = @_;
+            %ENV = %$env;
+            exec { $cmd[0] } @cmd;
+            die "Cannot exec $cmd[0]: $!\n";
+        }),
+    }, $class;
+}
+
+sub run {
+    my ($self, @args) = @_;
+    my $cmd = @args ? shift @args : 'help';
+    unless ($cmd =~ /\A[a-z]+\z/ && $self->can("cmd_$cmd")) {
+        print { $self->{err} } "perllock: unknown command '$cmd'\n", $self->_usage;
+        return 2;
+    }
+    my $method = "cmd_$cmd";
+    my $rc = eval { $self->$method(@args) };
+    if ($@) {
+        my $e = $@;
+        $e .= "\n" unless $e =~ /\n\z/;
+        print { $self->{err} } "perllock: $e";
+        return 1;
+    }
+    return $rc;
+}
+
+sub _usage { "usage: perllock <install|exec|version|help>\n" }
+
+sub _root {
+    my ($self) = @_;
+    my $root = PerlLock::Env->find_root($self->{cwd});
+    die "no cpanfile found in " . $self->{cwd} . " or any parent directory\n"
+        unless defined $root;
+    return $root;
+}
+
+sub cmd_help    { my $s = shift; print { $s->{out} } $s->_usage; return 0 }
+sub cmd_version { my $s = shift; print { $s->{out} } "perllock $PerlLock::VERSION\n"; return 0 }
+
+sub cmd_exec {
+    my ($self, @cmd) = @_;
+    shift @cmd if @cmd && $cmd[0] eq '--';
+    die "usage: perllock exec COMMAND [ARGS...]\n" unless @cmd;
+    my $root  = $self->_root;
+    my $local = "$root/local";
+    die "$local does not exist; run 'perllock install' first\n" unless -d $local;
+    $self->{exec}->(PerlLock::Env->env_for($root), @cmd);
+    return 0;
+}
+
+sub cmd_install {
+    my ($self) = @_;
+    my $root = $self->_root;
+    die "install is not implemented yet\n" unless PerlLock->can('install');
+    PerlLock->new(root => $root)->install;
+    return 0;
+}
+
+1;

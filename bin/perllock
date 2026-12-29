@@ -3,9 +3,6 @@ use strict;
 use warnings;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
-use PerlLock;
+use PerlLock::CLI;
 
-my $cmd = shift @ARGV // 'help';
-if ($cmd eq 'version') { print "perllock $PerlLock::VERSION\n"; exit 0 }
-print "usage: perllock <install|exec|check|version>\n";
-exit($cmd eq 'help' ? 0 : 1);
+exit PerlLock::CLI->new->run(@ARGV);
