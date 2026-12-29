@@ -68,8 +68,6 @@ sub cli {
 }
 {
     my ($cli, undef, $err) = cli(cwd => "$root/sub");
-    is($cli->run('install'), 1, 'install stub fails for now');
-    like($$err, qr/not implemented/, 'install stub message');
 }
 {
     my $env = PerlLock::Env->env_for($root);

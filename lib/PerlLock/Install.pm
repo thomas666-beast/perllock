@@ -71,7 +71,8 @@ sub install_locked {
                   map  { $class->main_module($_, $dists->{$_}) } sort keys %$dists;
     my @cmd = $class->cpanm_command(%o, index => $index, targets => \@targets);
 
-    system(@cmd) == 0 or die "cpanm failed (exit " . ($? >> 8) . ")\n";
+    my $run = $o{runner} || sub { system(@_) };
+    $run->(@cmd) == 0 or die "cpanm failed (exit " . ($? >> 8) . ")\n";
     return 1;
 }
 

@@ -7,10 +7,11 @@ use PerlLock::Env;
 sub new {
     my ($class, %o) = @_;
     return bless {
-        cwd  => (defined $o{cwd} ? $o{cwd} : '.'),
-        out  => ($o{out} || \*STDOUT),
-        err  => ($o{err} || \*STDERR),
-        exec => ($o{exec} || sub {
+        cwd    => (defined $o{cwd} ? $o{cwd} : '.'),
+        out    => ($o{out} || \*STDOUT),
+        err    => ($o{err} || \*STDERR),
+        runner => $o{runner},
+        exec   => ($o{exec} || sub {
             my ($env, @cmd) = @_;
             %ENV = %$env;
             exec { $cmd[0] } @cmd;
@@ -62,10 +63,12 @@ sub cmd_exec {
 }
 
 sub cmd_install {
-    my ($self) = @_;
-    my $root = $self->_root;
-    die "install is not implemented yet\n" unless PerlLock->can('install');
-    PerlLock->new(root => $root)->install;
+    my ($self, @args) = @_;
+    my $update = grep { $_ eq '--update' } @args;
+    my $root   = $self->_root;
+    PerlLock->new(root => $root, runner => $self->{runner})
+            ->install(update => $update ? 1 : 0);
+    print { $self->{out} } "perllock: installed into $root/local\n";
     return 0;
 }
 
