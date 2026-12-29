@@ -46,3 +46,11 @@ through an `@INC` hook. It needs only a `perl` binary.
 
     prove -l t                          # offline tests
     PERLLOCK_LIVE=1 prove -lv xt        # real cpanm and network
+
+## Integrity
+
+`perl.lock` stores a SHA256 per distribution, computed from the tarball cpanm
+downloaded on the first resolve. Locked installs abort if a tarball's hash
+differs. This is trust-on-first-use, and the check runs after cpanm has built
+into `local.tmp`. Locks written before checksums existed still install; run
+`perllock install --update` to add them.

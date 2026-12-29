@@ -53,6 +53,7 @@ sub cpanm_command {
         ($o{cpanm} || 'cpanm'),
         '--notest',
         '--reinstall',
+        ($o{save_dists} ? ('--save-dists', $o{save_dists}) : ()),
         '-L', $o{local},
         '--mirror', ($o{mirror} || $DEFAULT_MIRROR),
         '--mirror-only',

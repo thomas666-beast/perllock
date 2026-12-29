@@ -50,7 +50,7 @@ my $CF = "requires 'Try::Tiny', '0.20';\non test => sub { requires 'Test::Deep';
     my $p = project($CF);
     my @calls;
     PerlLock->new(root => $p, runner => runner(\@calls))->install;
-    my @t = @{ $calls[0] }[ 4 .. $#{ $calls[0] } ];
+    my @t = @{ $calls[0] }[ 6 .. $#{ $calls[0] } ];
     is_deeply([ sort @t ], [ 'Test::Deep', 'Try::Tiny' ], 'default phases: runtime and test, no develop');
     is_deeply(PerlLock::Lock->read_phases("$p/perl.lock"), [qw(build configure runtime test)], 'phases stored in lock');
 }
@@ -59,7 +59,7 @@ my $CF = "requires 'Try::Tiny', '0.20';\non test => sub { requires 'Test::Deep';
     my $p = project($CF);
     my @calls;
     PerlLock->new(root => $p, runner => runner(\@calls))->install(without => ['test']);
-    my @t = @{ $calls[0] }[ 4 .. $#{ $calls[0] } ];
+    my @t = @{ $calls[0] }[ 6 .. $#{ $calls[0] } ];
     is_deeply(\@t, ['Try::Tiny'], 'without test skips test deps');
     is_deeply(PerlLock::Lock->read_phases("$p/perl.lock"), [qw(build configure runtime)], 'lock records reduced phases');
     is_deeply(PerlLock::Check->run(root => $p)->{problems}, [], 'check respects locked phases');
@@ -80,7 +80,7 @@ my $CF = "requires 'Try::Tiny', '0.20';\non test => sub { requires 'Test::Deep';
     my $p = project("requires 'Try::Tiny', '== 0.31';\n");
     my @calls;
     PerlLock->new(root => $p, runner => runner(\@calls))->install;
-    is($calls[0][4], 'Try::Tiny@0.31', 'exact version becomes Module@version');
+    is($calls[0][6], 'Try::Tiny@0.31', 'exact version becomes Module@version');
 }
 
 {
@@ -99,7 +99,7 @@ my $CF = "requires 'Try::Tiny', '0.20';\non test => sub { requires 'Test::Deep';
     my @calls;
     my $cli = PerlLock::CLI->new(cwd => $p, out => $o, err => $e, runner => runner(\@calls));
     is($cli->run('install', '--without', 'test,develop'), 0, 'CLI --without ok');
-    is_deeply([ @{ $calls[0] }[ 4 .. $#{ $calls[0] } ] ], ['Try::Tiny'], 'CLI passes phases through');
+    is_deeply([ @{ $calls[0] }[ 6 .. $#{ $calls[0] } ] ], ['Try::Tiny'], 'CLI passes phases through');
     is($cli->run('install', '--bogus'), 1, 'CLI rejects unknown option');
 }
 

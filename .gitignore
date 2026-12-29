@@ -2,3 +2,4 @@ local/
 local.tmp/
 *.tmp
 dist/
+local.dists/

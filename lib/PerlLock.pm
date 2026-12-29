@@ -1,6 +1,7 @@
 package PerlLock;
 use strict;
 use warnings;
+use Digest::SHA ();
 use Fcntl qw(:flock);
 use File::Path qw(make_path remove_tree);
 use PerlLock::Lock;
@@ -30,6 +31,25 @@ sub _target {
     my ($mod, $spec) = @_;
     return "$mod\@$1" if defined $spec && $spec =~ /\A\s*==\s*(\S+)\s*\z/;
     return $mod;
+}
+
+sub _sha256_file {
+    my ($path) = @_;
+    open my $fh, '<', $path or die "Cannot read $path: $!\n";
+    binmode $fh;
+    my $hex = Digest::SHA->new(256)->addfile($fh)->hexdigest;
+    close $fh;
+    return $hex;
+}
+
+sub _tarball_hashes {
+    my ($dir, $installed) = @_;
+    my %h;
+    for my $name (keys %$installed) {
+        my $file = "$dir/authors/id/$installed->{$name}{pathname}";
+        $h{$name} = _sha256_file($file) if -f $file;
+    }
+    return \%h;
 }
 
 sub _verify {
@@ -65,6 +85,7 @@ sub install {
     my $local = $self->local_dir;
     my $tmp   = "$root/local.tmp";
     my $old   = "$root/local.old";
+    my $saved = "$root/local.dists";
 
     my @without = @{ $o{without} || [] };
     for my $p (@without) { die "unknown phase '$p'\n" unless $VALID_PHASE{$p} }
@@ -81,7 +102,7 @@ sub install {
     die "--without only applies to a fresh resolve; use --update or remove perl.lock\n"
         if $use_lock && @without;
 
-    remove_tree($tmp, $old);
+    remove_tree($tmp, $old, $saved);
     make_path($tmp);
 
     my ($locked, $installed);
@@ -89,12 +110,28 @@ sub install {
         if ($use_lock) {
             $locked = PerlLock::Lock->read_lock($self->lock_path);
             PerlLock::Install->install_locked(
-                local  => $tmp,
-                dists  => $locked,
-                runner => $self->{runner},
-                cpanm  => $self->{cpanm},
-                mirror => $self->{mirror},
+                local      => $tmp,
+                dists      => $locked,
+                save_dists => $saved,
+                runner     => $self->{runner},
+                cpanm      => $self->{cpanm},
+                mirror     => $self->{mirror},
             );
+            $installed = PerlLock::Lock->read_installs($tmp);
+
+            my $hashes = _tarball_hashes($saved, $installed);
+            for my $name (sort keys %$installed) {
+                my $want = $locked->{$name}
+                    or die "installed $name is not in perl.lock\n";
+                die "pathname mismatch for $name: got $installed->{$name}{pathname}, "
+                  . "locked $want->{pathname}\n"
+                    if $installed->{$name}{pathname} ne $want->{pathname};
+                next unless defined $want->{sha256};
+                my $got = $hashes->{$name}
+                    or die "no tarball saved for $name; cannot verify sha256\n";
+                die "sha256 mismatch for $name\n  expected $want->{sha256}\n  got      $got\n"
+                    if $got ne $want->{sha256};
+            }
         }
         else {
             my $reqs = PerlLock::CPANfile->parse_file("$root/cpanfile")
@@ -102,33 +139,26 @@ sub install {
             my @targets = map { _target($_, $reqs->{$_}) }
                           grep { $_ ne 'perl' } sort keys %$reqs;
             if (@targets) {
-                my @cmd = (($self->{cpanm} || 'cpanm'), '--notest', '-L', $tmp, @targets);
+                my @cmd = (($self->{cpanm} || 'cpanm'), '--notest',
+                           '--save-dists', $saved, '-L', $tmp, @targets);
                 $self->{runner}->(@cmd) == 0 or die "cpanm failed\n";
             }
             $installed = PerlLock::Lock->read_installs($tmp);
             my @bad = _verify($reqs, $installed);
             die "requirements not satisfied after install:\n  " . join("\n  ", @bad) . "\n"
                 if @bad;
-        }
 
-        $installed = PerlLock::Lock->read_installs($tmp) if $use_lock;
-
-        if ($use_lock) {
-            for my $name (sort keys %$installed) {
-                my $want = $locked->{$name}
-                    or die "installed $name is not in perl.lock\n";
-                die "pathname mismatch for $name: got $installed->{$name}{pathname}, "
-                  . "locked $want->{pathname}\n"
-                    if $installed->{$name}{pathname} ne $want->{pathname};
-            }
+            my $hashes = _tarball_hashes($saved, $installed);
+            $installed->{$_}{sha256} = $hashes->{$_} for keys %$hashes;
         }
         1;
     };
     unless ($ok) {
         my $e = $@ || "install failed\n";
-        remove_tree($tmp);
+        remove_tree($tmp, $saved);
         die $e;
     }
+    remove_tree($saved);
 
     if (-d $local) {
         rename $local, $old or do {
