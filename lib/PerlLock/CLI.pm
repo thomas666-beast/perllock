@@ -38,7 +38,7 @@ sub run {
     return $rc;
 }
 
-sub _usage { "usage: perllock <install|exec|version|help>\n" }
+sub _usage { "usage: perllock <install|exec|pack|version|help>\n" }
 
 sub _root {
     my ($self) = @_;
@@ -69,6 +69,32 @@ sub cmd_install {
     PerlLock->new(root => $root, runner => $self->{runner})
             ->install(update => $update ? 1 : 0);
     print { $self->{out} } "perllock: installed into $root/local\n";
+    return 0;
+}
+
+
+sub cmd_pack {
+    my ($self, @args) = @_;
+    require Getopt::Long;
+    require File::Spec;
+    require PerlLock::Pack;
+    my $usage = "usage: perllock pack SCRIPT -o OUTPUT [-I LIBDIR ...]\n";
+    my ($out, @libs);
+    Getopt::Long::GetOptionsFromArray(\@args, 'o|output=s' => \$out, 'I|lib=s@' => \@libs)
+        or die $usage;
+    my $script = shift @args;
+    die $usage unless defined $script && defined $out;
+
+    my $abs = sub {
+        my ($p) = @_;
+        return File::Spec->file_name_is_absolute($p) ? $p : File::Spec->catfile($self->{cwd}, $p);
+    };
+    my $n = PerlLock::Pack->pack_script(
+        script => $abs->($script),
+        libs   => [ map { $abs->($_) } @libs ],
+        output => $abs->($out),
+    );
+    print { $self->{out} } "perllock: packed $n modules into $out\n";
     return 0;
 }
 
