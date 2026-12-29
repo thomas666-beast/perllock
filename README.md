@@ -32,17 +32,17 @@ against it. It is written in core Perl and uses `cpanm` only to build modules.
 
 ## Installation
 
-Copy the packed single file onto your `PATH`:
+<!--Copy the packed single file onto your `PATH`:
 
 ~~~
 curl -L -o perllock https://example.com/you/perllock/releases/download/v0.004/perllock-0.004
 chmod +x perllock
 ~~~
 
-Or run it straight from a checkout:
+Or run it straight from a checkout:-->
 
 ~~~
-git clone https://example.com/you/perllock.git
+git clone git@github.com:thomas666-beast/perllock.git
 ./perllock/bin/perllock version
 ~~~
 
@@ -202,9 +202,9 @@ perl tools/release --bump 0.005 --tag
 
 ## License
 
-Copyright (c) 2026 Your Real Name.
+Copyleft (c) 2026 Thomas
 
 This is free software; you can redistribute it and/or modify it under the
 same terms as the Perl 5 programming language system itself: either the GNU
 General Public License, version 1 or (at your option) any later version, or
-the Artistic License. See the [LICENSE](LICENSE) file.
+the Artistic License.
