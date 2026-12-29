@@ -64,3 +64,11 @@ into `local.tmp`. Locks written before checksums existed still install; run
 - `--shake` embeds only modules reachable through `use`, `require` and
   `use parent|base`. Add modules loaded by computed names with `--include`.
 - `--check` runs `perl -c` on the result. It is implied by the two options above.
+
+## Releasing
+
+    perl tools/release                              # tests, build, checksum, smoke test
+    perl tools/release --bump 0.002 --tag           # also bump $VERSION, commit and tag v0.002
+
+The script never pushes. Output goes to `dist/perllock-VERSION` and
+`dist/perllock-VERSION.sha256`.
