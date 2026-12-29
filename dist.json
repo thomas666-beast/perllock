@@ -1,0 +1,23 @@
+{
+   "name" : "PerlLock",
+   "author" : ["Thomas <selfworker112@mailfence.com>"],
+   "license" : "perl_5",
+   "min_perl" : "5.014",
+   "repository" : "",
+   "exe_files" : ["bin/perllock"],
+   "exclude" : [],
+   "prereqs" : {
+      "runtime" : {
+         "requires" : {
+            "Archive::Tar" : "0",
+            "Digest::SHA" : "0",
+            "File::Temp" : "0",
+            "Getopt::Long" : "0",
+            "IO::Compress::Gzip" : "0",
+            "JSON::PP" : "0",
+            "version" : "0"
+         },
+         "recommends" : { "App::cpanminus" : "0" }
+      }
+   }
+}

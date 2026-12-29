@@ -12,7 +12,7 @@ use PerlLock::CPANfile;
 use PerlLock::Check;
 use PerlLock::Install;
 
-our $VERSION = '0.001';
+our $VERSION = '0.003';
 
 my %VALID_PHASE = map { $_ => 1 } qw(configure build runtime test develop);
 
