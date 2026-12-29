@@ -1,6 +1,7 @@
 package PerlLock::Install;
 use strict;
 use warnings;
+use File::Spec ();
 use File::Temp ();
 
 our $DEFAULT_MIRROR = 'https://cpan.metacpan.org';
@@ -44,18 +45,27 @@ sub main_module {
     return $first;
 }
 
+# cpanm accepts a URL, or a path that starts with "/" (treated as file://).
+# A relative path is not understood, so make it absolute.
+sub mirror_url {
+    my ($class, $mirror) = @_;
+    return $DEFAULT_MIRROR unless defined $mirror && length $mirror;
+    return $mirror if $mirror =~ m{\A[a-z][a-z0-9+.-]*://}i;
+    return File::Spec->rel2abs($mirror);
+}
+
 sub cpanm_command {
     my ($class, %o) = @_;
-    die "local is required\n"   unless defined $o{local};
-    die "index is required\n"   unless defined $o{index};
-    die "targets are required\n" unless $o{targets} && @{ $o{targets} };
+    die "local is required\n"     unless defined $o{local};
+    die "index is required\n"     unless defined $o{index};
+    die "targets are required\n"  unless $o{targets} && @{ $o{targets} };
     return (
         ($o{cpanm} || 'cpanm'),
         '--notest',
         '--reinstall',
         ($o{save_dists} ? ('--save-dists', $o{save_dists}) : ()),
         '-L', $o{local},
-        '--mirror', ($o{mirror} || $DEFAULT_MIRROR),
+        '--mirror', $class->mirror_url($o{mirror}),
         '--mirror-only',
         '--mirror-index', $o{index},
         @{ $o{targets} },
@@ -68,12 +78,23 @@ sub install_locked {
     my $dir   = File::Temp::tempdir(CLEANUP => 1);
     my $index = $class->write_index("$dir/02packages.details.txt", $dists);
 
-    my @targets = grep { defined }
-                  map  { $class->main_module($_, $dists->{$_}) } sort keys %$dists;
+    my (@targets, @noprov);
+    for my $name (sort keys %$dists) {
+        my $m = $class->main_module($name, $dists->{$name});
+        if (defined $m) { push @targets, $m } else { push @noprov, $name }
+    }
+    die "perl.lock lists no provided modules for: @noprov\n" if @noprov;
+
     my @cmd = $class->cpanm_command(%o, index => $index, targets => \@targets);
 
     my $run = $o{runner} || sub { system(@_) };
-    $run->(@cmd) == 0 or die "cpanm failed (exit " . ($? >> 8) . ")\n";
+    my $rc  = $run->(@cmd);
+    unless (defined $rc && $rc == 0) {
+        my $why = !defined $rc ? 'no result'
+                : $rc == -1    ? "could not run cpanm: $!"
+                :                'exit ' . ($rc >> 8);
+        die "cpanm failed ($why)\n";
+    }
     return 1;
 }
 
