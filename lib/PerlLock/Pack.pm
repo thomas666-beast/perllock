@@ -43,12 +43,96 @@ sub collect_modules {
     return \%mods;
 }
 
+sub _only_pod {
+    my ($lines) = @_;
+    my $in = 0;
+    for my $l (@$lines) {
+        if ($in) { $in = 0 if $l =~ /^=cut\b/; next }
+        next if $l =~ /^\s*$/;
+        if ($l =~ /^=[a-zA-Z]/) { $in = ($l =~ /^=cut\b/) ? 0 : 1; next }
+        return 0;
+    }
+    return 1;
+}
+
+sub strip_pod {
+    my ($class, $src) = @_;
+    my @lines = split /^/, $src;
+    my (@out, $in_pod);
+    my $prev_blank = 1;
+    for my $i (0 .. $#lines) {
+        my $l = $lines[$i];
+        if ($in_pod) {
+            if ($l =~ /^=cut\b/) {
+                $in_pod = 0;
+                push @out, '#line ' . ($i + 2) . "\n" if $i < $#lines;
+                $prev_blank = 1;
+            }
+            next;
+        }
+        if ($prev_blank && $l =~ /^=[a-zA-Z]/) {
+            if ($l =~ /^=cut\b/) { push @out, '#line ' . ($i + 2) . "\n" if $i < $#lines }
+            else                 { $in_pod = 1 }
+            next;
+        }
+        if ($l =~ /^__END__\s*$/) {
+            last if _only_pod([ @lines[ $i + 1 .. $#lines ] ]);
+            push @out, @lines[ $i .. $#lines ];
+            last;
+        }
+        if ($l =~ /^__DATA__\s*$/) {
+            push @out, @lines[ $i .. $#lines ];
+            last;
+        }
+        push @out, $l;
+        $prev_blank = ($l =~ /^\s*$/) ? 1 : 0;
+    }
+    return join '', @out;
+}
+
+sub find_deps {
+    my ($class, $src) = @_;
+    my %d;
+    while ($src =~ /(?:^|[;{}\s])(?:use|require|no)\s+([A-Za-z_]\w*(?:::\w+)*)/mg) {
+        $d{$1} = 1;
+    }
+    while ($src =~ /\buse\s+(?:parent|base)\b([^;]*);/g) {
+        my $body = $1;
+        while ($body =~ /([A-Za-z_]\w*(?:::\w+)*)/g) {
+            $d{$1} = 1 unless $1 eq 'qw' || $1 eq 'norequire';
+        }
+    }
+    return sort keys %d;
+}
+
+sub _rel { (my $r = "$_[0].pm") =~ s{::}{/}g; return $r }
+
+sub shake {
+    my ($class, $mods, $seed_src, $include) = @_;
+    my (%seen, @queue);
+    my $enqueue = sub {
+        for my $m (@_) {
+            my $r = _rel($m);
+            next unless exists $mods->{$r} && !$seen{$r}++;
+            push @queue, $r;
+        }
+    };
+    $enqueue->($class->find_deps($seed_src));
+    $enqueue->(@{ $include || [] });
+    while (defined(my $r = shift @queue)) {
+        $enqueue->($class->find_deps($mods->{$r}));
+    }
+    return { map { $_ => $mods->{$_} } keys %seen };
+}
+
 sub _delimiter {
     my ($class, $texts) = @_;
     my ($d, $n) = ('__PERLLOCK_EOF__', 0);
     $d = '__PERLLOCK_EOF_' . ++$n . '__' while grep { /^\Q$d\E$/m } @$texts;
     return $d;
 }
+
+sub _bytes { my $t = 0; $t += length $_ for @_; return $t }
 
 sub pack_script {
     my ($class, %o) = @_;
@@ -67,11 +151,20 @@ sub pack_script {
     for (@lines) { $_ = "\n" if /^\s*use\s+(?:FindBin|lib)\b[^;\n]*;\s*$/ }
 
     my $mods = $class->collect_modules($o{libs} || [], allow_xs => $o{allow_xs});
+    my %stats = (modules_total => scalar keys %$mods, bytes_in => _bytes(values %$mods));
+
+    if ($o{strip_pod}) {
+        $mods->{$_} = $class->strip_pod($mods->{$_}) for keys %$mods;
+    }
+    $mods = $class->shake($mods, $src, $o{include}) if $o{shake};
+
     my @keys = sort keys %$mods;
     for my $k (@keys) {
         die "unsafe module path: $k\n" if $k =~ /['\\\n]/;
         $mods->{$k} .= "\n" unless $mods->{$k} =~ /\n\z/;
     }
+    $stats{bytes_out} = _bytes(values %$mods);
+
     my $d    = $class->_delimiter([ values %$mods ]);
     my $name = File::Basename::basename($o{script});
 
@@ -102,7 +195,17 @@ HOOK
     close $fh or die "Cannot close $tmp: $!\n";
     chmod 0755, $tmp;
     rename $tmp, $o{output} or die "Cannot rename $tmp to $o{output}: $!\n";
-    return scalar @keys;
+
+    if ($o{check}) {
+        local $ENV{PERL5LIB} = '';
+        my $res = `"$^X" -c "$o{output}" 2>&1`;
+        if ($? != 0) {
+            unlink $o{output};
+            die "packed file failed its syntax check:\n$res"
+              . "Try again without --strip-pod or --shake.\n";
+        }
+    }
+    return wantarray ? (scalar @keys, \%stats) : scalar @keys;
 }
 
 1;

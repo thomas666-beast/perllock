@@ -55,3 +55,12 @@ downloaded on the first resolve. Locked installs abort if a tarball's hash
 differs. This is trust-on-first-use, and the check runs after cpanm has built
 into `local.tmp`. Locks written before checksums existed still install; run
 `perllock install --update` to add them.
+
+## Packer options
+
+    perllock pack bin/perllock -I lib -o dist/perllock --strip-pod --shake
+
+- `--strip-pod` removes POD from embedded modules and keeps line numbers.
+- `--shake` embeds only modules reachable through `use`, `require` and
+  `use parent|base`. Add modules loaded by computed names with `--include`.
+- `--check` runs `perl -c` on the result. It is implied by the two options above.

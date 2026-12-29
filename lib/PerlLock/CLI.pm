@@ -85,10 +85,14 @@ sub cmd_pack {
     require Getopt::Long;
     require File::Spec;
     require PerlLock::Pack;
-    my $usage = "usage: perllock pack SCRIPT -o OUTPUT [-I LIBDIR ...]\n";
-    my ($out, @libs);
-    Getopt::Long::GetOptionsFromArray(\@args, 'o|output=s' => \$out, 'I|lib=s@' => \@libs)
-        or die $usage;
+    my $usage = "usage: perllock pack SCRIPT -o OUTPUT [-I LIBDIR ...] "
+              . "[--strip-pod] [--shake] [--include MODULE ...] [--check]\n";
+    my ($out, $strip, $shake, $check, @libs, @include);
+    Getopt::Long::GetOptionsFromArray(\@args,
+        'o|output=s' => \$out, 'I|lib=s@' => \@libs,
+        'strip-pod'  => \$strip, 'shake' => \$shake,
+        'include=s@' => \@include, 'check' => \$check,
+    ) or die $usage;
     my $script = shift @args;
     die $usage unless defined $script && defined $out;
 
@@ -96,12 +100,18 @@ sub cmd_pack {
         my ($p) = @_;
         return File::Spec->file_name_is_absolute($p) ? $p : File::Spec->catfile($self->{cwd}, $p);
     };
-    my $n = PerlLock::Pack->pack_script(
-        script => $abs->($script),
-        libs   => [ map { $abs->($_) } @libs ],
-        output => $abs->($out),
+    my ($n, $st) = PerlLock::Pack->pack_script(
+        script    => $abs->($script),
+        libs      => [ map { $abs->($_) } @libs ],
+        output    => $abs->($out),
+        strip_pod => ($strip ? 1 : 0),
+        shake     => ($shake ? 1 : 0),
+        include   => \@include,
+        check     => (($check || $strip || $shake) ? 1 : 0),
     );
-    print { $self->{out} } "perllock: packed $n modules into $out\n";
+    print { $self->{out} } sprintf(
+        "perllock: packed %d modules into %s (%d -> %d bytes of module source)\n",
+        $n, $out, $st->{bytes_in}, $st->{bytes_out});
     return 0;
 }
 
