@@ -12,7 +12,7 @@ use PerlLock::CPANfile;
 use PerlLock::Check;
 use PerlLock::Install;
 
-our $VERSION = '0.002';
+our $VERSION = '0.001';
 
 my %VALID_PHASE = map { $_ => 1 } qw(configure build runtime test develop);
 
@@ -267,3 +267,152 @@ sub bundle {
 }
 
 1;
+
+__END__
+
+=head1 NAME
+
+PerlLock - zero-dependency dependency manager for Perl projects
+
+=head1 SYNOPSIS
+
+Command line:
+
+    perllock install                  # install from perl.lock, or resolve cpanfile
+    perllock install --update         # re-resolve and rewrite perl.lock
+    perllock install --without test   # skip phases (fresh resolve only)
+    perllock install --cached         # install offline from vendor/cache
+    perllock bundle                   # fill vendor/cache with the locked tarballs
+    perllock check                    # compare cpanfile, perl.lock and local/
+    perllock outdated [--fail]        # list newer CPAN releases
+    perllock exec perl script.pl      # run with local/ on PERL5LIB and PATH
+    perllock pack bin/app -I lib -o dist/app --strip-pod --shake
+    perllock dist [--init] [--test]   # build a CPAN tarball
+    perllock version
+
+From Perl:
+
+    use PerlLock;
+
+    my $pl = PerlLock->new(root => '/path/to/project');
+    $pl->install;                       # honours perl.lock when present
+    $pl->install(update => 1);          # resolve again and rewrite the lock
+    $pl->install(without => ['test']);  # leave out a phase
+    $pl->bundle;                        # populate vendor/cache
+
+=head1 DESCRIPTION
+
+PerlLock manages a project's CPAN dependencies using only core Perl modules
+and the C<cpanm> program. It reads a C<cpanfile>, installs the modules into a
+project-local C<local/> directory, and records the exact distributions it
+installed in C<perl.lock>, together with a SHA256 checksum for each tarball.
+
+An install that finds a C<perl.lock> is I<pinned>: PerlLock writes a
+C<02packages.details.txt> from the lock and runs C<cpanm> with
+C<--mirror-only> and C<--mirror-index>, so only the locked distributions can
+be chosen. Anything missing from the lock makes the install fail; it never
+falls back to the latest release on CPAN.
+
+Installs are built in C<local.tmp> while an exclusive C<flock> is held on
+C<.perllock.lock>, and swapped into C<local/> only after every check has
+passed. A failed install leaves the previous C<local/> untouched.
+
+=head1 METHODS
+
+=head2 new
+
+    my $pl = PerlLock->new(root => $dir, runner => $coderef,
+                           cpanm => $path, mirror => $url_or_dir);
+
+Creates an object for the project in C<$dir> (default C<.>). C<runner> is a
+code reference that runs a command list and returns its C<system> result; it
+exists so tests can replace C<cpanm>. C<cpanm> overrides the program name and
+C<mirror> overrides the CPAN mirror used for pinned installs.
+
+=head2 root, local_dir, lock_path, cache_dir
+
+Return the project root, C<root/local>, C<root/perl.lock> and
+C<root/vendor/cache>.
+
+=head2 install
+
+    $pl->install(update => 0, cached => 0, without => []);
+
+Installs the dependencies and returns a hash reference of the installed
+distributions.
+
+Without a C<perl.lock> (or with C<update>), the modules of the phases
+C<configure>, C<build>, C<runtime> and C<test> are passed to C<cpanm>
+as targets; an exact requirement such as C<< == 1.2 >> becomes
+C<Module@1.2>. Every requirement is then checked against what was installed,
+the tarball checksums are computed, and C<perl.lock> is written.
+
+With a C<perl.lock>, the install is pinned as described above, every
+installed distribution must have the locked C<pathname>, and each tarball
+must match its locked C<sha256>.
+
+C<without> lists phases to skip and is only valid for a fresh resolve.
+C<cached> installs from C<vendor/cache> only, after checking that every
+tarball exists and matches its checksum, before C<cpanm> runs.
+
+=head2 bundle
+
+    my $count = $pl->bundle;
+
+Downloads the tarballs listed in C<perl.lock> into C<vendor/cache>, verifies
+their checksums, removes tarballs that are no longer locked, and writes
+C<modules/02packages.details.txt.gz>. Returns the number of distributions.
+The lock must contain checksums; run C<install --update> first if it does not.
+
+=head1 FILES
+
+=over 4
+
+=item cpanfile
+
+The requirements, in the format described in L<Module::CPANfile>. PerlLock
+parses it with its own small implementation.
+
+=item perl.lock
+
+JSON with C<lock_version>, the installed C<phases>, and one entry per
+distribution containing C<pathname>, C<version>, C<provides> and C<sha256>.
+Commit this file.
+
+=item local/
+
+The installed modules. Do not commit this directory.
+
+=item vendor/cache/
+
+Tarballs written by C<bundle>, in C<authors/id/...> layout. It can be
+committed for offline or air-gapped installs.
+
+=item dist.json
+
+Author, license and extra prerequisites used by C<perllock dist>.
+
+=back
+
+=head1 LIMITATIONS
+
+The first checksum recorded for a distribution is trusted on first use; it
+shows that a tarball did not change later, not who published it. Outside
+C<--cached> mode, checksums are verified after C<cpanm> has built into
+C<local.tmp>. Only the C<configure>, C<build>, C<runtime> and C<test> phases
+are installed. Windows is untested.
+
+=head1 SEE ALSO
+
+L<cpanm>, L<Carton>, L<Module::CPANfile>, L<CPAN::Meta::Spec>
+
+=head1 AUTHOR
+
+Your Name <you@example.com>
+
+=head1 LICENSE
+
+This library is free software; you can redistribute it and/or modify it under
+the same terms as Perl itself.
+
+=cut
