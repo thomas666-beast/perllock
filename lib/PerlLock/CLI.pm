@@ -64,10 +64,15 @@ sub cmd_exec {
 
 sub cmd_install {
     my ($self, @args) = @_;
-    my $update = grep { $_ eq '--update' } @args;
-    my $root   = $self->_root;
+    require Getopt::Long;
+    my ($update, @without);
+    Getopt::Long::GetOptionsFromArray(\@args, 'update' => \$update, 'without=s@' => \@without)
+        or die "usage: perllock install [--update] [--without PHASE[,PHASE]]\n";
+    die "unexpected arguments: @args\n" if @args;
+    @without = map { split /,/ } @without;
+    my $root = $self->_root;
     PerlLock->new(root => $root, runner => $self->{runner})
-            ->install(update => $update ? 1 : 0);
+            ->install(update => ($update ? 1 : 0), without => \@without);
     print { $self->{out} } "perllock: installed into $root/local\n";
     return 0;
 }

@@ -7,6 +7,7 @@ It uses only core Perl modules and shells out to `cpanm`.
 
     perllock install            # install from perl.lock if present, else from cpanfile
     perllock install --update   # ignore perl.lock, resolve fresh, rewrite perl.lock
+    perllock install --without test,develop   # skip phases (fresh resolve only)
     perllock check              # compare cpanfile, perl.lock and local/
     perllock exec COMMAND ...   # run a command with local/ on PERL5LIB and PATH
     perllock pack SCRIPT -o OUT [-I LIBDIR ...]   # build a single-file script

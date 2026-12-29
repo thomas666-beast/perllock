@@ -52,7 +52,7 @@ sub run {
     if (-f "$root/cpanfile") {
         $reqs = eval {
             PerlLock::CPANfile->parse_file("$root/cpanfile")
-                ->requirements(phases => [qw(runtime build test configure)]);
+                ->requirements(phases => PerlLock::Lock->read_phases("$root/perl.lock"));
         };
         unless ($reqs) { (my $e = $@) =~ s/\s+\z//; push @problems, "cannot parse cpanfile: $e" }
     }

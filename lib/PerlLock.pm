@@ -4,9 +4,13 @@ use warnings;
 use Fcntl qw(:flock);
 use File::Path qw(make_path remove_tree);
 use PerlLock::Lock;
+use PerlLock::CPANfile;
+use PerlLock::Check;
 use PerlLock::Install;
 
 our $VERSION = '0.001';
+
+my %VALID_PHASE = map { $_ => 1 } qw(configure build runtime test develop);
 
 sub new {
     my ($class, %a) = @_;
@@ -22,12 +26,50 @@ sub root       { $_[0]{root} }
 sub local_dir  { "$_[0]{root}/local" }
 sub lock_path  { "$_[0]{root}/perl.lock" }
 
+sub _target {
+    my ($mod, $spec) = @_;
+    return "$mod\@$1" if defined $spec && $spec =~ /\A\s*==\s*(\S+)\s*\z/;
+    return $mod;
+}
+
+sub _verify {
+    my ($reqs, $installed) = @_;
+    my %prov;
+    for my $d (values %$installed) {
+        my $p = $d->{provides} || {};
+        $prov{$_} = $p->{$_} for keys %$p;
+    }
+    my @problems;
+    for my $mod (sort keys %$reqs) {
+        my $spec = $reqs->{$mod};
+        if ($mod eq 'perl') {
+            my $ok = eval { PerlLock::Check::satisfies("$]", $spec) };
+            push @problems, "perl $spec required, running $]" unless $ok;
+            next;
+        }
+        if (exists $prov{$mod}) {
+            my $ok = eval { PerlLock::Check::satisfies($prov{$mod}, $spec) };
+            my $have = defined $prov{$mod} ? $prov{$mod} : 'undef';
+            push @problems, "$mod $spec required but cpanm installed $have" unless $ok;
+        }
+        elsif (!PerlLock::Check::_find_in_inc($mod)) {
+            push @problems, "$mod was not installed";
+        }
+    }
+    return @problems;
+}
+
 sub install {
     my ($self, %o) = @_;
     my $root  = $self->{root};
     my $local = $self->local_dir;
     my $tmp   = "$root/local.tmp";
     my $old   = "$root/local.old";
+
+    my @without = @{ $o{without} || [] };
+    for my $p (@without) { die "unknown phase '$p'\n" unless $VALID_PHASE{$p} }
+    my %skip = map { $_ => 1 } @without;
+    my @phases = grep { !$skip{$_} } PerlLock::Lock->default_phases;
 
     open my $lfh, '>>', "$root/.perllock.lock" or die "Cannot open lock file: $!\n";
     flock($lfh, LOCK_EX | LOCK_NB)
@@ -36,6 +78,8 @@ sub install {
     my $use_lock = (-f $self->lock_path && !$o{update}) ? 1 : 0;
     die "no cpanfile and no perl.lock in $root\n"
         unless $use_lock || -f "$root/cpanfile";
+    die "--without only applies to a fresh resolve; use --update or remove perl.lock\n"
+        if $use_lock && @without;
 
     remove_tree($tmp, $old);
     make_path($tmp);
@@ -53,12 +97,21 @@ sub install {
             );
         }
         else {
-            my @cmd = (($self->{cpanm} || 'cpanm'), '--notest',
-                       '-L', $tmp, '--installdeps', $root);
-            $self->{runner}->(@cmd) == 0 or die "cpanm failed\n";
+            my $reqs = PerlLock::CPANfile->parse_file("$root/cpanfile")
+                         ->requirements(phases => \@phases);
+            my @targets = map { _target($_, $reqs->{$_}) }
+                          grep { $_ ne 'perl' } sort keys %$reqs;
+            if (@targets) {
+                my @cmd = (($self->{cpanm} || 'cpanm'), '--notest', '-L', $tmp, @targets);
+                $self->{runner}->(@cmd) == 0 or die "cpanm failed\n";
+            }
+            $installed = PerlLock::Lock->read_installs($tmp);
+            my @bad = _verify($reqs, $installed);
+            die "requirements not satisfied after install:\n  " . join("\n  ", @bad) . "\n"
+                if @bad;
         }
 
-        $installed = PerlLock::Lock->read_installs($tmp);
+        $installed = PerlLock::Lock->read_installs($tmp) if $use_lock;
 
         if ($use_lock) {
             for my $name (sort keys %$installed) {
@@ -91,7 +144,8 @@ sub install {
     }
     remove_tree($old);
 
-    PerlLock::Lock->write_lock($self->lock_path, $installed) unless $use_lock;
+    PerlLock::Lock->write_lock($self->lock_path, $installed, phases => \@phases)
+        unless $use_lock;
     return $installed;
 }
 

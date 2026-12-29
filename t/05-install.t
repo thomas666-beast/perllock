@@ -47,7 +47,7 @@ PerlLock->new(root => $p, runner => fake_runner(\@calls))->install;
 ok(-d "$p/local", 'first install creates local');
 ok(!-e "$p/local.tmp", 'no leftover local.tmp');
 ok(-f "$p/perl.lock", 'lock written');
-like(join(' ', @{ $calls[0] }), qr/--installdeps/, 'unlocked install uses installdeps');
+like(join(' ', @{ $calls[0] }), qr/Try::Tiny/, 'unlocked install passes cpanfile modules');
 is_deeply([ sort keys %{ PerlLock::Lock->read_lock("$p/perl.lock") } ], ['Try-Tiny-0.31'], 'lock content');
 my $lock1 = slurp("$p/perl.lock");
 
@@ -78,7 +78,7 @@ open $m, '>', "$p/local/marker" or die; close $m;
 
     @calls = ();
     PerlLock->new(root => $p, runner => fake_runner(\@calls))->install(update => 1);
-    like(join(' ', @{ $calls[0] }), qr/--installdeps/, 'update ignores lock');
+    unlike(join(' ', @{ $calls[0] }), qr/--mirror-index/, 'update ignores lock');
     like(slurp("$p/perl.lock"), qr{X/XX/XXX/Try-Tiny}, 'update rewrites lock');
 }
 
