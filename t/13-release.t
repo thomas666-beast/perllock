@@ -44,27 +44,27 @@ like($@, qr/invalid version/, 'bad version message');
 ok(PerlLock::Release->is_clean($p), 'fresh repo is clean');
 ok(!PerlLock::Release->tag_exists($p, '9.9.9'), 'no such tag');
 
-my $r = PerlLock::Release->release($p, bump => '0.003', tag => 1, skip_tests => 1);
-is($r->{version}, '0.003', 'release version');
+my $r = PerlLock::Release->release($p, bump => '9.9.9', tag => 1, skip_tests => 1);
+is($r->{version}, '9.9.9', 'release version');
 ok(-x $r->{file}, 'dist file is executable');
-is(PerlLock::Release->version($p), '0.003', 'version bumped in source');
+is(PerlLock::Release->version($p), '9.9.9', 'version bumped in source');
 
 open my $fh, '<', $r->{file} or die; binmode $fh;
 my $sha = Digest::SHA->new(256)->addfile($fh)->hexdigest; close $fh;
 is($sha, $r->{sha256}, 'reported sha matches file');
 open my $sf, '<', $r->{sha_file} or die; my $line = <$sf>; close $sf;
-is($line, "$sha  perllock-0.003\n", 'sha256 file in sha256sum format');
+is($line, "$sha  perllock-9.9.9\n", 'sha256 file in sha256sum format');
 
-like(gitout($p, 'tag', '-l'), qr/^v0\.003$/m, 'tag created');
-is(gitout($p, 'log', '-1', '--format=%s'), "Release 0.003\n", 'bump committed');
+like(gitout($p, 'tag', '-l'), qr/^v9\.9\.9$/m, 'tag created');
+is(gitout($p, 'log', '-1', '--format=%s'), "Release 9.9.9\n", 'bump committed');
 ok(PerlLock::Release->is_clean($p), 'tree clean after release');
 
 ok(!eval { PerlLock::Release->release($p, tag => 1, skip_tests => 1); 1 }, 'existing tag refused');
-like($@, qr/tag v0\.003 already exists/, 'tag message');
+like($@, qr/tag v9\.9\.9 already exists/, 'tag message');
 
 ok(!eval { PerlLock::Release->release($p, bump => 'abc', skip_tests => 1); 1 }, 'invalid bump refused');
 like($@, qr/invalid version/, 'invalid bump message');
-is(PerlLock::Release->version($p), '0.003', 'source untouched after invalid bump');
+is(PerlLock::Release->version($p), '9.9.9', 'source untouched after invalid bump');
 
 open my $junk, '>', "$p/junk.txt" or die; close $junk;
 ok(!eval { PerlLock::Release->release($p, skip_tests => 1); 1 }, 'dirty tree refused');
